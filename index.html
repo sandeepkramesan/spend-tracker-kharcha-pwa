@@ -256,7 +256,7 @@ nav#nav button{font-size:10.5px}
 <div id="app">
   <header class="top">
     <div><div class="brand">Kharcha<i>.</i></div><p class="sub0" id="subline">Credit card spends, sorted</p></div>
-    <span class="pill"><span class="dot"></span>On-device <span id="ver">v17</span></span>
+    <span class="pill"><span class="dot"></span>On-device <span id="ver">v18</span></span>
   </header>
 
   <section id="v-upload">
@@ -1181,91 +1181,136 @@ function renderWeekly(){
 }
 /* ---------- screenshot reading (tracker apps such as the one in your screenshot) ---------- */
 const SHOT_MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
-function shotDate(s,today){
-  today=today||todayIso();
-  if(/today/i.test(s))return today;
-  if(/yesterday|yday/i.test(s))return addDays(today,-1);
-  let m=s.match(/(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})?/i);
+// ref = the day the screenshot was taken (only used for Today / Yesterday / weekday names)
+function shotDate(s,ref){
+  ref=ref||todayIso();const now=todayIso();
+  if(/today/i.test(s))return ref;
+  if(/yesterday|yday/i.test(s))return addDays(ref,-1);
+  let m=s.match(/(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*'?(\d{4}|\d{2}(?!\d|:))?/i);
   if(!m){const k=s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?/i);if(k)m=[k[0],k[2],k[1],k[3]]}
   if(m){
-    const ty=+today.slice(0,4);let y=m[3]?+m[3]:ty;const mo=SHOT_MON[m[2].slice(0,3).toLowerCase()],d=+m[1];
+    const mo=SHOT_MON[m[2].slice(0,3).toLowerCase()],d=+m[1];
     if(!(d>=1&&d<=31))return null;
-    let iso=y+'-'+pad(mo)+'-'+pad(d);if(!m[3]&&iso>today)iso=(y-1)+'-'+pad(mo)+'-'+pad(d);
+    let y=m[3]?+m[3]:+now.slice(0,4);if(y<100)y+=2000;
+    let iso=y+'-'+pad(mo)+'-'+pad(d);
+    // no year shown: it's this year, unless that would be in the future
+    if(!m[3]&&iso>addDays(now,1))iso=(y-1)+'-'+pad(mo)+'-'+pad(d);
     return iso;
   }
   const wd=s.match(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/i);
-  if(wd){const want=['sun','mon','tue','wed','thu','fri','sat'].indexOf(wd[1].toLowerCase());let d=today;for(let i=1;i<=7;i++){d=addDays(today,-i);if(dOf(d).getDay()===want)break}return d}
+  if(wd){const want=['sun','mon','tue','wed','thu','fri','sat'].indexOf(wd[1].toLowerCase());let d=ref;for(let i=1;i<=7;i++){d=addDays(ref,-i);if(dOf(d).getDay()===want)break}return d}
   return null;
 }
+function shotTime(s){const m=s.match(/\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/i);if(!m)return null;let h=+m[1];const mi=+m[2];if(h>23||mi>59)return null;if(m[3]){const pm=/pm/i.test(m[3]);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}return pad(h)+':'+pad(mi)}
 const indianGroup=n=>{const s=String(n);if(s.length<=3)return s;const last=s.slice(-3);return s.slice(0,-3).replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+last};
-// words: [{t,x0,x1,y0,y1}] in image pixels; W = image width
-function parseShotWords(words,W,today){
-  const MONRX=/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
-  const norm=t=>t.replace(/[Il|]/g,'1').replace(/[Oo](?=[\d,])/g,'0');
-  const lineOf=w=>words.filter(o=>Math.abs((o.y0+o.y1)/2-(w.y0+w.y1)/2)<(w.y1-w.y0)*0.6);
+const MONRX=/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+const shotNorm=t=>t.replace(/[Il|]/g,'1').replace(/[Oo](?=[\d,])/g,'0');
+const shotLineOf=(words,w)=>words.filter(o=>Math.abs((o.y0+o.y1)/2-(w.y0+w.y1)/2)<(w.y1-w.y0)*0.6);
+// the words that sit where amounts sit (right-aligned column); some may be unreadable
+function shotAmountWords(words,W,ref){
   let cands=words.filter(w=>{
     if(!/\d/.test(w.t)||/[:\/]/.test(w.t)||w.x0<W*0.4)return false;
-    const t=norm(w.t);
+    const t=shotNorm(w.t);
     if(!/^[^\d\s]{0,2}[\d,]*\d(\.\d{1,2})?$/.test(t))return false;
-    if(lineOf(w).some(o=>o!==w&&MONRX.test(o.t)))return false; // "24 Nov"
+    if(shotLineOf(words,w).some(o=>o!==w&&MONRX.test(o.t)))return false; // "24 Nov"
     return true;
   });
-  if(!cands.length)return[];
-  // amounts share a right edge
+  if(!cands.length)return{cands:[],mk:0};
   const bucket={};for(const c of cands){const k=Math.round(c.x1/25);bucket[k]=(bucket[k]||0)+1}
   const mk=+Object.keys(bucket).sort((a,b)=>bucket[b]-bucket[a])[0];
   cands=cands.filter(c=>Math.abs(c.x1/25-mk)<=1.6);
-  // something sits where an amount should be but couldn't be read: keep it so the amount can be typed in
   const yMin=Math.min(...cands.map(c=>c.y0)),yMax=Math.max(...cands.map(c=>c.y0));
   for(const w of words){
     if(w.y0<yMin-5||w.y0>yMax+5)continue;
     if(cands.includes(w)||Math.abs(w.x1/25-mk)>1.6||w.x0<W*0.55||/[:\/#]/.test(w.t)||w.t.length<2)continue;
-    const ln=lineOf(w).map(o=>o.t).join(' ');if(shotDate(ln,today)||/today|yesterday/i.test(ln))continue;
+    const ln=shotLineOf(words,w).map(o=>o.t).join(' ');if(shotDate(ln,ref)||/today|yesterday/i.test(ln))continue;
     if(cands.some(c=>Math.abs(c.y0-w.y0)<(w.y1-w.y0)))continue;
-    cands.push(Object.assign({},w,{unread:true}));
+    w.unread=true;cands.push(w);
   }
-  cands.sort((a,b)=>a.y0-b.y0);
+  return{cands:cands.sort((a,b)=>a.y0-b.y0),mk};
+}
+// width of an amount as drawn: ₹ and most digits are about one unit wide, a 1 a little over half, a comma about a quarter
+function shotWidth(digits,D){
+  let u=1;for(const ch of digits)u+=ch==='1'?0.58:1;
+  const commas=(indianGroup(digits).match(/,/g)||[]).length;
+  return u*D+commas*0.3*D;
+}
+// words: [{t,x0,x1,y0,y1,t2?}] in image pixels; W = image width; t2 = digits-only second reading of an amount
+function parseShotWords(words,W,ref,ink,tone){
+  const {cands}=shotAmountWords(words,W,ref);
+  if(!cands.length)return[];
   const hs=cands.filter(c=>!c.unread&&!/,/.test(c.t)).map(c=>c.y1-c.y0).sort((a,b)=>a-b);
   const hd=hs.length?hs[Math.floor(hs.length/2)]:(cands[0].y1-cands[0].y0)*0.83;
-  const D=0.74*hd,CM=0.28*hd;
+  const D=0.74*hd;
   const gaps=[];for(let i=1;i<cands.length;i++)gaps.push(cands[i].y0-cands[i-1].y0);
   const rowH=gaps.length?gaps.slice().sort((a,b)=>a-b)[Math.floor(gaps.length/2)]:hd*6;
   const out=[];
   cands.forEach((a,i)=>{
     const next=cands[i+1]?cands[i+1].y0:a.y0+rowH;
-    const t=norm(a.t);
-    const pfx=t.match(/^[^\d]*/)[0];
-    const dec=(t.match(/\.(\d{1,2})$/)||[])[1];
-    const digits=t.replace(/\.\d{1,2}$/,'').replace(/\D/g,'');
-    // the currency sign is often read as a digit (₹210 -> "2210"); the width tells how many characters there really are
-    const opts=[digits];if(digits.length>1)opts.push(digits.slice(1));
     const width=a.x1-a.x0;
-    let best={o:'0',err:1e9};
-    for(const o of opts){const n=o.replace(/^0+/,'').length||1;const commas=(indianGroup(o.replace(/^0+/,'')||'0').match(/,/g)||[]).length;
-      const pred=D+n*D+commas*CM+(dec?CM+dec.length*D:0);
-      const err=Math.abs(pred-width);if(!best||err<best.err)best={o,err}}
-    let amt=a.unread?null:parseFloat((best.o.replace(/^0+/,'')||'0')+(dec?'.'+dec:''));
-    if(amt!==null&&!(amt>0))return;
+    // candidate readings: first pass and the digits-only second pass, each with and without a leading digit (₹ read as 2/3/7)
+    // candidate readings: digits-only second pass and the first pass, each with and without a leading
+    // character (₹ is often read as 2, 3 or 7). Amounts are written Indian style (1,23,456), so a reading
+    // with commas in the wrong places is wrong; among the valid ones, the width of the text decides.
+    const validIN=x=>/^\d{1,3}$/.test(x)||/^\d{1,2}(,\d{2})*,\d{3}$/.test(x);
+    const opts=[];
+    for(const raw of [a.t2,a.unread?null:a.t]){
+      if(!raw)continue;let t=shotNorm(raw).replace(/^[^\d]+/,'');
+      const dec=(t.match(/\.(\d{1,2})$/)||[])[1];t=t.replace(/\.\d{1,2}$/,'');
+      for(const v of [t,t.slice(1).replace(/^,/,'')]){
+        const d=v.replace(/\D/g,'');if(!d||/^0/.test(d))continue;
+        const commaless=!/,/.test(v);
+        // a 4+ digit amount without commas came from a reading that lost them: allowed, but not trusted as much
+        const ok=validIN(v)||(commaless&&d.length>=4&&validIN(indianGroup(d)));
+        opts.push({d,dec,valid:validIN(v),ok,pref:raw===a.t2});
+      }
+    }
+    let best=null,guess=false;
+    // the digits-only reading wins when it is a properly written amount; drop its first digit only if the width says the ₹ was read as a digit
+    const own=opts.filter(o=>o.pref&&o.valid);
+    for(const o of own){const pred=shotWidth(o.d,D)+(o.dec?0.3*D+o.dec.length*D:0);const raw=Math.abs(pred-width);if(!best||raw<best.raw)best={o,err:raw,raw}}
+    if(best&&best.raw>width*0.25)best=null;
+    if(!best)for(const o of opts){if(!o.ok)continue;const pred=shotWidth(o.d,D)+(o.dec?0.3*D+o.dec.length*D:0);const raw=Math.abs(pred-width);const err=raw-(o.pref?D*0.2:0)-(o.valid?D*0.2:0);if(!best||err<best.err)best={o,err,raw}}
+    if(best&&best.raw>width*0.22)best=null;
+    if(!best){
+      // e.g. "9,41": a group came out short, most often a dropped 1 at the end
+      const t=a.t2&&shotNorm(a.t2).replace(/^[^\d]+/,'');
+      if(t&&/,\d{2}$/.test(t)&&/^\d{1,2}(,\d{2,3})*$/.test(t)){const fixed=t.replace(/,(\d{2})$/,',$11');if(validIN(fixed)){best={o:{d:fixed.replace(/\D/g,'')}};guess=true}}
+    }
+    let amt=best?parseFloat(best.o.d+(best.o.dec?'.'+best.o.dec:'')):null;
+    if(amt!==null&&!(amt>0))amt=null;
     const top=a.y0-rowH*0.35,bot=next-rowH*0.15;
     const inBlock=words.filter(w=>w.y0>=top&&w.y0<bot);
-    // merchant: left-hand text nearest the amount line
     const left=inBlock.filter(w=>w.x1<a.x0-10&&!/^#/.test(w.t)&&!/^[^A-Za-z0-9]+$/.test(w.t));
     let merchant='';
     if(left.length){
       const ys=[...new Set(left.map(w=>Math.round(w.y0/(hd*0.6))))];
       let bestLine=null,bd=1e9;
-      for(const y of ys){const ln=left.filter(w=>Math.round(w.y0/(hd*0.6))===y);const txt=ln.map(w=>w.t).join(' ');if(!/[A-Za-z]{2}/.test(txt)||shotDate(txt,today))continue;const dd=Math.abs(ln[0].y0-a.y0);if(dd<bd){bd=dd;bestLine=ln}}
+      for(const y of ys){const ln=left.filter(w=>Math.round(w.y0/(hd*0.6))===y);const txt=ln.map(w=>w.t).join(' ');if(!/[A-Za-z]{2}/.test(txt)||shotDate(txt,ref))continue;const dd=Math.abs(ln[0].y0-a.y0);if(dd<bd){bd=dd;bestLine=ln}}
       if(bestLine)merchant=bestLine.sort((p,q)=>p.x0-q.x0).map(w=>w.t).join(' ').replace(/^[^A-Za-z0-9]+/,'').trim();
+      if(merchant.length<3){const alt=left.filter(w=>/[A-Za-z]{3}/.test(w.t)).sort((p,q)=>q.t.length-p.t.length)[0];if(alt)merchant=alt.t}
     }
-    // date: right-hand text below the amount
-    const right=inBlock.filter(w=>w.x0>W*0.45&&w!==a).sort((p,q)=>p.y0-q.y0||p.x0-q.x0);
-    const date=shotDate(right.map(w=>w.t).join(' '),today);
-    // arrow after the amount: ↗ reads as 7, ↙ as v/w/K
-    const arrow=lineOf(a).filter(w=>w.x0>a.x1).map(w=>w.t).join('');
-    const credit=!!arrow&&!/7/.test(arrow)&&/[vwVWkKL]/.test(arrow);
+    const right=inBlock.filter(w=>w.x0>W*0.45&&w!==a&&w.y0>a.y0-(a.y1-a.y0)*0.5).sort((p,q)=>p.y0-q.y0||p.x0-q.x0);
+    const rtxt=right.map(w=>w.t).join(' ');
+    const date=shotDate(rtxt,ref),time=shotTime(rtxt);
+    // arrow after the amount: ↗ money out, ↙ money in. Read from the pixels: the arrow head sits top-right or bottom-left
+    let credit=false;
+    if(ink){
+      const x0=a.x1+Math.round(1.05*hd),x1=a.x1+Math.round(1.9*hd),y0=a.y0+Math.round(0.36*hd),y1=a.y0+Math.round(1.23*hd);
+      let tr=0,bl=0;
+      for(let y=y0;y<y1;y+=1)for(let x=x0;x<x1;x+=1){const v=ink(x,y);if(v<80)continue;const rx=(x-x0)/(x1-x0),ry=(y-y0)/(y1-y0);if(ry<0.3||rx>0.7)tr+=v;if(ry>0.7||rx<0.3)bl+=v}
+      if(tr+bl>500)credit=bl>tr*1.15;
+    }else{const arrow=shotLineOf(words,a).filter(w=>w.x0>a.x1).map(w=>w.t).join('');credit=!!arrow&&!/7/.test(arrow)&&/[vwVWkKL]/.test(arrow)}
     if(!merchant&&!date)return; // row cut off at the edge of the screenshot
-    out.push({desc:merchant||'Spend',amt,date,credit});
+    // how bright the name is drawn: trackers fade rows they leave out of spends (transfers, bill payments)
+    let fade=null;
+    if(tone&&left.length){const nm=left.filter(w=>merchant.includes(w.t));const vals=[];for(const w of nm.length?nm:left)for(let y=w.y0;y<w.y1;y+=2)for(let x=w.x0;x<w.x1;x+=2)vals.push(tone(x,y));if(vals.length>20){vals.sort((p,q)=>p-q);fade=vals[Math.floor(vals.length*0.97)]}}
+    out.push({desc:merchant||'Spend',amt,date,time,credit,guess,fade,y:a.y0});
   });
+  // a row cut off at the bottom has no date: lists run newest first, so it's on or before the row above
+  const topTone=Math.max(0,...out.map(r=>r.fade||0));
+  out.forEach(r=>{r.faded=topTone>60&&r.fade!=null&&r.fade<topTone*0.85});
+  out.forEach((r,i)=>{if(!r.date){const prev=out.slice(0,i).reverse().find(x=>x.date);r.date=prev?prev.date:ref;r.dateGuess=true}});
   return out;
 }
 /* ---------- screenshot import ---------- */
@@ -1287,11 +1332,13 @@ async function prepShot(file){
   const id=g.getImageData(0,0,c.width,c.height),d=id.data,n=d.length/4;
   let sum=0;for(let i=0;i<d.length;i+=4){const v=(d[i]*299+d[i+1]*587+d[i+2]*114)/1000|0;d[i]=v;sum+=v}
   const dark=sum/n<128;const hist=new Uint32Array(256);
-  for(let i=0;i<d.length;i+=4){const v=dark?255-d[i]:d[i];d[i]=v;hist[v]++}
+  const raw=new Uint8Array(n);
+  for(let i=0,j=0;i<d.length;i+=4,j++){const v=dark?255-d[i]:d[i];d[i]=v;hist[v]++;raw[j]=255-v}
   let lo=0,hi=255,acc=0;for(let v=0;v<256;v++){acc+=hist[v];if(acc>n*0.02){lo=v;break}}acc=0;for(let v=255;v>=0;v--){acc+=hist[v];if(acc>n*0.02){hi=v;break}}
   const k=255/Math.max(1,hi-lo);
   for(let i=0;i<d.length;i+=4){const v=Math.max(0,Math.min(255,(d[i]-lo)*k))|0;d[i]=d[i+1]=d[i+2]=v;d[i+3]=255}
   g.putImageData(id,0,0);img.close&&img.close();
+  c._raw=raw;
   return c;
 }
 const descKey=s=>String(s).toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,14);
@@ -1306,26 +1353,50 @@ async function importShots(files){
     for(let i=0;i<files.length;i++){
       say('Reading screenshot '+(i+1)+' of '+files.length+'…');
       const c=await prepShot(files[i]);
+      await w.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''});
       const r=await w.recognize(c);
       const words=(r.data.words||[]).map(x=>({t:x.text,x0:x.bbox.x0,x1:x.bbox.x1,y0:x.bbox.y0,y1:x.bbox.y1}));
+      // second, digits-only reading of each amount on its own (the first pass garbles runs of 1s and the ₹ sign)
+      const {cands}=shotAmountWords(words,c.width,todayIso());
+      await w.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789,.'});
+      for(let j=0;j<cands.length;j++){const a=cands[j];const h=a.y1-a.y0;say('Reading screenshot '+(i+1)+' of '+files.length+' · amount '+(j+1)+' of '+cands.length);
+        try{const rr=await w.recognize(c,{rectangle:{left:Math.max(0,a.x1-Math.round(h*5.2)),top:Math.max(0,a.y0-Math.round(h*0.3)),width:Math.min(c.width-Math.max(0,a.x1-Math.round(h*5.2)),Math.round(h*5.2)+8),height:Math.round(h*1.6)}});a.t2=rr.data.text.trim()}catch(e){}}
+      const g=c.getContext('2d').getImageData(0,0,c.width,c.height).data,cw=c.width;
+      const ink=(x,y)=>x<0||y<0||x>=cw||y>=c.height?0:255-g[(y*cw+x)*4];
       // 'Today' in a screenshot means the day it was taken: from the file name (Screenshot_20261126-…) or the file date
-      const fm=files[i].name.match(/(20\d{2})[-_]?(\d{2})[-_]?(\d{2})/);
+      const fm=files[i].name.match(/(?:^|[^\d])(20[2-3]\d)[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?:[^\d]|$)/);
       let ref=fm&&+fm[2]>=1&&+fm[2]<=12&&+fm[3]>=1&&+fm[3]<=31?fm[1]+'-'+fm[2]+'-'+fm[3]:(files[i].lastModified?isoOf(new Date(files[i].lastModified)):todayIso());
       if(ref>todayIso())ref=todayIso();
-      rows=rows.concat(parseShotWords(words,c.width,ref));
+      const raw=c._raw;const tone=(x,y)=>x<0||y<0||x>=cw||y>=c.height?0:raw[y*cw+x];
+      rows=rows.concat(parseShotWords(words,c.width,ref,ink,tone));c._raw=null;
     }
     // overlapping screenshots: keep each transaction once
-    const seen=new Set();rows=rows.filter(r=>{const k=r.date+'|'+r.amt+'|'+descKey(r.desc);if(r.amt!=null&&seen.has(k))return false;seen.add(k);return true});
+    // overlapping screenshots: the same row appears twice. A row cut off at the bottom (date guessed) gives way to its full copy.
+    const full=rows.filter(r=>!r.dateGuess);
+    rows=rows.filter(r=>!(r.dateGuess&&full.some(x=>x.amt===r.amt&&descKey(x.desc)===descKey(r.desc))));
+    const seen=new Map();const kept=[];
+    for(const r of rows){const k=r.date+'|'+descKey(r.desc)+'|'+r.credit;const same=(seen.get(k)||[]).find(x=>x.amt===r.amt||x.amt==null||r.amt==null);
+      if(same){if(same.amt==null&&r.amt!=null){same.amt=r.amt;same.guess=r.guess}continue}
+      seen.set(k,(seen.get(k)||[]).concat([r]));kept.push(r)}
+    rows=kept;
     if(!rows.length){toast('No transactions found in '+(files.length>1?'these screenshots':'this screenshot'));return}
     computeMatches();
     const stmt=state.txns.filter(t=>t.fileId>0&&isSpend(t)&&t.amt>0);
+    // paying a card bill shows up twice in a tracker: the bill payment coming in and the payment going out of the bank
+    const billAmts=rows.filter(r=>/credit card bill|card bill pay|cc bill/i.test(r.desc)).map(r=>r.amt);
+    const dueAmts=state.files.filter(f=>f.status==='ok').map(fileDue).filter(v=>v!=null);
     state.shotRows=rows.map(r=>{
       let status='',on=true;
-      if(r.credit){status='Money in'}
+      const isBill=/credit card bill|card bill pay|cc bill/i.test(r.desc)||(!r.credit&&r.amt!=null&&(billAmts.some(v=>Math.abs(v-r.amt)<1.01)||dueAmts.some(v=>Math.abs(v-r.amt)<1.01)));
+      if(isBill){status='Card bill payment · not a spend';on=false}
+      else if(r.faded){status='Faded in your tracker · not counted there';on=false}
+      else if(r.credit){status='Money in'}
       else if(r.amt!=null&&state.txns.some(t=>isManual(t)&&t.date===r.date&&Math.abs(t.amt-r.amt)<0.6)){status='Already added';on=false}
-      else if(r.amt!=null&&r.date&&stmt.some(t=>Math.abs(t.amt-r.amt)<1.01&&Math.abs(dOf(t.date)-dOf(r.date))<=3*864e5)){status='On a statement';on=false}
+      else if(r.amt!=null&&r.date&&r.amt>=200&&stmt.some(t=>Math.abs(t.amt-r.amt)<1.01&&Math.abs(dOf(t.date)-dOf(r.date))<=2*864e5)){status='On a statement';on=false}
       else if(r.amt==null)status='Type the amount';
-      return{desc:r.desc,amt:r.amt,date:r.date||todayIso(),cat:classify(r.desc,false),via:'card',type:r.credit?'income':'spend',on,status};
+      else if(r.guess)status='Check the amount';
+      if(!status&&r.dateGuess)status='Check the date';
+      return{desc:r.desc,amt:r.amt,date:r.date||todayIso(),time:r.time||'',cat:classify(r.desc,false),via:'card',type:r.credit?'income':'spend',on,status};
     });
     openShotReview();
   }catch(err){toast('Could not read: '+((err&&err.message)||err))}
@@ -1340,7 +1411,7 @@ function openShotReview(){
       +'<div class="grow"><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" class="grow" data-srdesc="'+i+'" value="'+esc(r.desc)+'"><input type="number" inputmode="decimal" step="0.01" data-sramt="'+i+'" value="'+(r.amt==null?'':r.amt)+'" placeholder="₹" style="width:92px;text-align:right'+(r.amt==null?';border-color:var(--bad)':'')+'"></div>'
       +'<div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><input type="date" data-srdate="'+i+'" value="'+r.date+'" style="width:140px;min-height:38px;padding:6px 8px"><select data-srcat="'+i+'" class="grow">'+cats.map(c=>'<option'+(c===r.cat?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><button class="btn sm" data-srvia="'+i+'">'+(r.via==='card'?'Card':'Cash')+'</button></div>'
       +'<div class="seg sm" style="margin-top:6px"><button type="button" data-srtype="'+i+'" data-v="spend" class="'+(r.type==='spend'?'on':'')+'">Spend</button><button type="button" data-srtype="'+i+'" data-v="income" class="'+(r.type==='income'?'on':'')+'">Income</button></div>'
-      +(r.status?'<div class="stag'+(r.status==='Type the amount'?' bad':'')+'">'+esc(r.status)+'</div>':'')+'</div></div>';
+      +(r.status?'<div class="stag'+(/Type|Check/.test(r.status)?' bad':'')+'">'+esc(r.status)+'</div>':'')+'</div></div>';
   });
   $('#srList').innerHTML=h;
   updateShotCount();
@@ -1352,7 +1423,7 @@ function updateShotCount(){
   $('#srAdd').textContent=rows.length?'Add '+rows.length+' · '+fmt(tot)+' spend'+(inc?' · '+inc+' income':''):'Nothing selected';
   $('#srAdd').disabled=!rows.length;
   const skipped=(state.shotRows||[]).filter(r=>!r.on).length;
-  $('#srNote').textContent=(state.shotRows||[]).length+' found'+(skipped?' · '+skipped+' unticked (already added or on a statement)':'')+'. Check the amounts, then add.';
+  $('#srNote').textContent=(state.shotRows||[]).length+' found'+(skipped?' · '+skipped+' unticked (bill payments, faded rows, already added or on a statement)':'')+'. Check the amounts, then add.';
 }
 function closeShot(){const p=$('#shotSheet');p.classList.remove('in');document.body.classList.remove('noscroll');setTimeout(()=>p.classList.remove('on'),220)}
 function addShotRows(){
@@ -1360,7 +1431,7 @@ function addShotRows(){
   for(const r of state.shotRows||[]){
     if(!r.on||!(r.amt>0))continue;
     const id=nextId++;const card=r.via==='card';
-    const t={id,fileId:0,sig:'shot|'+id,card:card?WEEK_CARD:CASH,date:r.date,desc:r.desc||'Spend',amt:Math.round(r.amt*100)/100,cr:false,cat:r.cat,manual:true,src:'shot',cyc:card?'':cycleFor(r.date)};
+    const t={id,fileId:0,sig:'shot|'+id,card:card?WEEK_CARD:CASH,date:r.date,time:r.time||undefined,desc:r.desc||'Spend',amt:Math.round(r.amt*100)/100,cr:false,cat:r.cat,manual:true,src:'shot',cyc:card?'':cycleFor(r.date)};
     if(card)t.weekOnly=true;
     if(r.type==='income')t.income=true;
     state.txns.push(t);n++;
@@ -1378,18 +1449,19 @@ function txKind(t){
 function txRowW(t){
   const k=txKind(t),dim=t.income||t.cat==='Ignore'||wkMatched.has(t.id);
   const src=t.fileId>0?esc(cardLabel(t.card)):isCash(t)?'Cash/UPI':'Card'+(t.src==='shot'?' · screenshot':'');
-  return '<div class="tx'+(dim?' dim':'')+'"><div class="grow"><div class="d"><span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;vertical-align:1px;background:'+(t.income?'var(--pos)':catColor(t.cat))+'"></span>'+esc(t.desc)+'</div><div class="m">'+(t.income?'':esc(t.cat)+' · ')+(personOf(t)?esc(personOf(t))+' · ':'')+'<span class="tag plain" style="margin:0;padding:1px 7px">'+src+'</span>'+(k?' <span class="tag '+k[1]+'" style="margin:0;padding:1px 7px">'+k[0]+'</span>':'')+'</div></div><div class="r"><div class="a'+(t.cr||t.income?' cr':'')+'">'+(t.income?'+':t.cr?'−':'')+fmt2(Math.abs(t.amt))+'</div><button class="btn sm more" data-act="'+t.id+'" aria-label="Edit">⋯</button></div></div>';
+  return '<div class="tx'+(dim?' dim':'')+'"><div class="grow"><div class="d"><span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;vertical-align:1px;background:'+(t.income?'var(--pos)':catColor(t.cat))+'"></span>'+esc(t.desc)+'</div><div class="m">'+(t.time?esc(t.time)+' · ':'')+(t.income?'':esc(t.cat)+' · ')+(personOf(t)?esc(personOf(t))+' · ':'')+'<span class="tag plain" style="margin:0;padding:1px 7px">'+src+'</span>'+(k?' <span class="tag '+k[1]+'" style="margin:0;padding:1px 7px">'+k[0]+'</span>':'')+'</div></div><div class="r"><div class="a'+(t.cr||t.income?' cr':'')+'">'+(t.income?'+':t.cr?'−':'')+fmt2(Math.abs(t.amt))+'</div><button class="btn sm more" data-act="'+t.id+'" aria-label="Edit">⋯</button></div></div>';
 }
 let actId=null;
 function openAct(id){
   const t=state.txns.find(x=>x.id===id);if(!t)return;actId=id;
   const type=t.income?'income':t.cr?'refund':'spend';
   $('#aTitle').textContent=t.desc;
-  $('#aSub').textContent=shortDate(t.date)+' · '+(t.fileId>0?cardLabel(t.card)+' statement':isCash(t)?'Cash/UPI, added by hand':'Card, added by hand'+(t.src==='shot'?' from a screenshot':''));
+  $('#aSub').textContent=shortDate(t.date)+(t.time?', '+t.time:'')+' · '+(t.fileId>0?cardLabel(t.card)+' statement':isCash(t)?'Cash/UPI, added by hand':'Card, added by hand'+(t.src==='shot'?' from a screenshot':''));
   const cats=catNames();
   let h='<div><span class="eyebrow">This is</span><div class="seg"><button type="button" data-atype="spend" class="'+(type==='spend'?'on':'')+'">Spend</button><button type="button" data-atype="refund" class="'+(type==='refund'?'on':'')+'">Refund</button><button type="button" data-atype="income" class="'+(type==='income'?'on':'')+'">Income</button></div><div class="muted" style="margin-top:6px">'+(type==='spend'?'Counted in your spend and budgets.':type==='refund'?'Money back on a purchase: it reduces your spend.':'Money coming in: not counted as spend.')+'</div></div>';
   h+='<label><span class="eyebrow">Amount</span><input type="number" inputmode="decimal" step="0.01" id="aAmt" value="'+Math.abs(t.amt)+'"></label>';
   h+='<label><span class="eyebrow">Description</span><input type="text" id="aDesc" value="'+esc(t.desc)+'"></label>';
+  if(t.fileId===0)h+='<label><span class="eyebrow">Date</span><input type="date" id="aDate" value="'+t.date+'" max="'+todayIso()+'"></label>';
   if(!t.income)h+='<label><span class="eyebrow">Category</span><select id="aCat">'+cats.map(c=>'<option'+(c===t.cat?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></label>';
   if(store.people.length)h+='<label><span class="eyebrow">Person</span><select id="aPerson"><option value="">No person</option>'+store.people.map(p=>'<option'+(personOf(t)===p?' selected':'')+'>'+esc(p)+'</option>').join('')+'</select></label>';
   if(t.fileId===0)h+='<div><span class="eyebrow">Paid with</span><div class="seg"><button type="button" data-avia="cash" class="'+(isCash(t)?'on':'')+'">Cash / UPI</button><button type="button" data-avia="card" class="'+(!isCash(t)?'on':'')+'">Card</button></div></div>';
@@ -1635,6 +1707,7 @@ document.addEventListener('change',e=>{
   if(t.id==='aCat'&&actId){setCat(actId,t.value);renderWeekly();return}
   if(t.id==='aPerson'&&actId){const x=state.txns.find(o=>o.id===actId);if(x){if(t.value)x.person=t.value;else delete x.person;afterEdit()}return}
   if(t.id==='aAmt'&&actId){const x=state.txns.find(o=>o.id===actId);const v=parseFloat(t.value);if(x&&v>0){x.amt=x.cr?-v:v;afterEdit();toast('Amount updated')}return}
+  if(t.id==='aDate'&&actId){const x=state.txns.find(o=>o.id===actId);if(x&&t.value){x.date=t.value;if(isCash(x))x.cyc=cycleFor(x.date);afterEdit();openAct(actId);toast('Date updated')}return}
   if(t.id==='aDesc'&&actId){const x=state.txns.find(o=>o.id===actId);if(x&&t.value.trim()){x.desc=t.value.trim();$('#aTitle').textContent=x.desc;afterEdit()}return}
   if(t.id==='fileIn'){const l=[...t.files];t.value='';if(l.length)handleFiles(l);return}
   if(t.dataset.id){setCat(+t.dataset.id,t.value);return}
