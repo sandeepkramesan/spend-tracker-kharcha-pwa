@@ -225,6 +225,8 @@ input[type=date]{min-height:44px}
 .wplan .wn{width:34px;height:34px;flex:none;border-radius:10px;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center;font-weight:700;font-size:12px;color:var(--gold)}
 .wplan .sub{font-size:12px;color:var(--muted);margin-top:2px}
 .wplan .sub .o{color:var(--bad);font-weight:600}
+.wplan.wtot{border-top:2px solid var(--line);margin-top:2px}
+.wplan.wtot .wn{color:var(--fg)}
 .wnav{font-size:22px;line-height:1;width:40px;height:40px;padding:0;display:grid;place-items:center}
 .wnav:disabled{opacity:.3}
 .wday{display:flex;justify-content:space-between;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:14px 0 4px;border-top:1px solid var(--line)}
@@ -256,7 +258,7 @@ nav#nav button{font-size:10.5px}
 <div id="app">
   <header class="top">
     <div><div class="brand">Kharcha<i>.</i></div><p class="sub0" id="subline">Credit card spends, sorted</p></div>
-    <span class="pill"><span class="dot"></span>On-device <span id="ver">v18</span></span>
+    <span class="pill"><span class="dot"></span>On-device <span id="ver">v19</span></span>
   </header>
 
   <section id="v-upload">
@@ -1123,19 +1125,31 @@ function renderWeekly(){
   }
   h+='</div>';
   h+='<div class="row" style="margin-bottom:14px"><button class="btn pri grow" data-addcash="week">＋ Add spend</button><button class="btn grow" id="shotBtn">Import screenshots</button></div><input type="file" id="shotIn" accept="image/*" multiple class="hide">';
-  // month plan
-  if(split){
-    const p=w.p;const ws=[0,1,2,3].map(i=>{const st=addDays(p.start,i*7);return weekOf(st)});
-    const mSpent=spendBetween(p.start,p.end),mLeft=M-mSpent;
-    h+='<div class="card"><div class="sec"><h2>Month plan · '+esc(periodLabel2(p))+'</h2><span class="muted">'+fmt(M)+'</span></div>';
-    h+='<div class="paybar"><div><div class="eyebrow">Left this month</div><div class="mid" style="color:'+(mLeft<0?'var(--bad)':'inherit')+'">'+(mLeft<0?fmt(-mLeft)+' over':fmt(mLeft))+'</div></div><div style="text-align:right"><div class="eyebrow">Spent</div><div class="muted" style="font-weight:600;font-size:14px;margin-top:4px">'+fmt(mSpent)+' of '+fmt(M)+'</div></div></div>';
-    h+='<div class="bar" style="margin:10px 0 6px"><i style="background:'+(mLeft<0?'var(--bad)':'var(--gold)')+';width:'+Math.min(100,mSpent/M*100).toFixed(1)+'%"></i></div>';
+  // month plan: the 4 weeks of this budget month, for both the split and the fixed weekly budget
+  const fixedB=split?0:(+wcfg().budget||0);
+  if(split||fixedB>0){
+    const p=w.p;const ws=[0,1,2,3].map(i=>weekOf(addDays(p.start,i*7)));
+    const MT=split?M:fixedB*4,plan=split?M/4:fixedB;
+    const mSpent=spendBetween(p.start,p.end),mLeft=MT-mSpent;
+    h+='<div class="card"><div class="sec"><h2>Month plan · '+esc(periodLabel2(p))+'</h2><span class="muted">'+fmt(MT)+'</span></div>';
+    h+='<div class="paybar"><div><div class="eyebrow">Left this month</div><div class="mid" style="color:'+(mLeft<0?'var(--bad)':'inherit')+'">'+(mLeft<0?fmt(-mLeft)+' over':fmt(mLeft))+'</div></div><div style="text-align:right"><div class="eyebrow">Spent</div><div class="muted" style="font-weight:600;font-size:14px;margin-top:4px">'+fmt(mSpent)+' of '+fmt(MT)+'</div></div></div>';
+    h+='<div class="bar" style="margin:10px 0 6px"><i style="background:'+(mLeft<0?'var(--bad)':'var(--gold)')+';width:'+Math.min(100,MT>0?mSpent/MT*100:0).toFixed(1)+'%"></i></div>';
+    let spentSoFar=0;
     for(const x of ws){
-      const sp=spendBetween(x.start,x.end),b=weekBudget(x),past=x.end<today,cur=x.start<=today&&today<=x.end,over=sp>b+0.5;
-      const status=past?(over?'<span class="o">'+fmt(sp-b)+' over</span>':fmt(b-sp)+' saved'):cur?'this week · '+fmt(Math.max(0,b-sp))+' left':'planned';
+      const sp=spendBetween(x.start,x.end),b=split?weekBudget(x):fixedB,past=x.end<today,cur=x.start<=today&&today<=x.end,over=sp>b+0.5;
+      const cut=split&&Math.abs(b-plan)>=1;
+      let status=past?(over?'<span class="o">'+fmt(sp-b)+' over</span>':fmt(b-sp)+' under'):cur?'this week · '+(b-sp>0?fmt(b-sp)+' left':'<span class="o">'+fmt(sp-b)+' over</span>'):'coming up';
+      if(cut)status+=' · budget '+(b<plan?'cut':'raised')+' from '+fmt(plan)+' to '+fmt(b)+(b<plan?(b<0.5?': the month\'s money was used up by '+fmt(spentSoFar)+' already spent':': '+fmt(plan-b)+' less to make up for earlier weeks'):': earlier weeks came in under');
       h+='<div class="wplan'+(cur?' cur':'')+'"><div class="wn">W'+(x.idx+1)+'</div><div class="grow"><div class="row" style="justify-content:space-between"><span style="font-weight:600">'+esc(weekLabel(x))+'</span><span style="font-weight:600">'+(past||cur?fmt(sp)+' <span class="muted" style="font-weight:500">/ '+fmt(b)+'</span>':fmt(b))+'</span></div><div class="sub">'+status+'</div></div></div>';
+      if(past||cur)spentSoFar+=sp;
     }
-    h+='<div class="muted" style="margin-top:10px">Each week gets what\'s left of '+fmt(M)+', shared equally by the weeks remaining. Go over one week and the later weeks shrink; spend less and they grow.</div></div>';
+    h+='<div class="wplan wtot"><div class="wn">∑</div><div class="grow"><div class="row" style="justify-content:space-between"><span style="font-weight:700">Month total</span><span style="font-weight:700">'+fmt(mSpent)+' <span class="muted" style="font-weight:500">/ '+fmt(MT)+'</span></span></div><div class="sub">'+(mLeft<0?'<span class="o">'+fmt(-mLeft)+' over</span>':fmt(mLeft)+' left')+'</div></div></div>';
+    if(split){
+      h+='<div class="muted" style="margin-top:12px">Each week\'s budget is set when that week starts: what\'s left of '+fmt(MT)+', divided by the weeks remaining. Overspending is taken from the weeks after it, so the week budgets add up to '+fmt(MT)+' only when every week stays within its budget. What always adds up is <b>spent + left = '+fmt(MT)+'</b>'+(mLeft<0?'. You\'ve spent '+fmt(mSpent)+', '+fmt(-mLeft)+' more than the month allows, so nothing is left for the remaining weeks.':': '+fmt(mSpent)+' spent + '+fmt(mLeft)+' left.')+'</div>';
+    }else{
+      h+='<div class="muted" style="margin-top:12px">Every week gets the same '+fmt(fixedB)+', whatever happened the week before (week 4 runs to the end of the month and gets the same amount). The 4 weeks add up to '+fmt(MT)+'. Prefer overspending to be taken from later weeks? Switch to "Split monthly budget" below.</div>';
+    }
+    h+='</div>';
   }
   // every transaction in view, grouped by day; tap ⋯ to fix or delete
   const scope=state.wScope||'week';
